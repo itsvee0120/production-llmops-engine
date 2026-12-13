@@ -17,3 +17,16 @@
 - **Generated:** `src/config.py`: frozen `Settings` model (secrets as `SecretStr`, non-empty check, threshold in (0, 1]), `max_cosine_distance = 1 - threshold`, cached `get_settings()`.
 - **Bugs/issues:** none found.
 - **Fixes:** none.
+
+## Phase 3: Semantic cache
+- **Prompt:** "ye" (go ahead with Phase 3 using a real local Redis Stack container for tests).
+- **Generated:** `src/cache/semantic_cache.py` (HNSW/COSINE/DIM 384 index, M=16, EF_CONSTRUCTION=200, normalized embeddings, 24h TTL, hit iff `distance <= 1 - threshold`, bypass guards for force_refresh / time-relative / user-specific queries); `tests/test_semantic_cache.py` (Tests 1-4, skip if Redis unreachable).
+- **Bugs/issues:**
+  1. First run: all tests skipped because Docker Desktop was not running.
+  2. Test 2 failed: all-MiniLM-L6-v2 gives the assignment's example pair ("How do I reset my password?" vs "What are the steps to change my login password?") similarity 0.760633, below the 0.95 threshold.
+  3. pytest-asyncio warned that `asyncio_default_fixture_loop_scope` was unset.
+- **Fixes:**
+  1. User started Docker Desktop and the Redis Stack container.
+  2. User decision: keep threshold 0.95 (no false positives) and use a closer rewording in Test 2 ("How can I reset my password?"); README will state the limitation.
+  3. Set `asyncio_default_fixture_loop_scope = "function"` in `pyproject.toml`.
+- **Result:** `uv run pytest tests/test_semantic_cache.py -v`: 4 passed.
