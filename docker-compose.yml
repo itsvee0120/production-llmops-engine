@@ -2,7 +2,7 @@ services:
   api:
     build: .
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000" # this machine only; on a server, the public entry point is the ui
     environment:
       # Compose fills these in from the shell or the local .env file; `:?` stops startup if one is missing.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set it in .env}
