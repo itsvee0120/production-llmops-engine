@@ -34,7 +34,7 @@
 ## Phase 4: Tracing
 - **Prompt:** "next".
 - **Generated:** `src/telemetry/tracing.py` (Langfuse v5 OTel-based `Tracer`: root `chat-request` trace with session id via `propagate_attributes`, child spans "Semantic Cache Lookup", "LLM Generation" (model, usage, USD cost), "Tool Execution"; latency_ms and ERROR level on each span; Haiku 5.5 pricing $0.10/$0.50 per MTok from official docs); `tests/test_tracing.py` (Test 5, in-memory OTel exporter, no network).
-- **Bugs/issues:** none found in tests. Noted: the installed Langfuse SDK reads `LANGFUSE_BASE_URL`, not `LANGFUSE_HOST`; harmless because `host=` is passed explicitly from settings.
+- **Bugs/issues:** none found in tests. Noted: the installed Langfuse SDK reads `LANGFUSE_BASE_URL`, not `LANGFUSE_HOST`; harmless because `host=` is passed explicitly from settings. (Correction: this was wrong, see Phase 8.)
 - **Fixes:** none.
 - **Result:** `uv run pytest -v`: 5 passed.
 
@@ -127,3 +127,20 @@
 - **Known limits:** the guards are patterns, so some wording still gets past them (e.g. "I'm Jane"). Full messages, including any personal data, are still sent to hosted Langfuse as trace input.
 - **Also found earlier:** the savings metric flaw, with its diff, is under Phase 6.
 - **Result:** `uv run pytest -v`: 19 passed.
+
+## Phase 8: Containerization
+- **Prompt:** "go next".
+- **Generated:** `Dockerfile` (two stages, uv, embedding model included in the image, non-root `appuser`, healthcheck), `docker-compose.yml` (`api` and `redis`, healthchecks, `service_healthy` dependency, Redis on an internal network with a persistent volume), `.dockerignore`. `pyproject.toml`: CPU-only PyTorch on Linux (removes the CUDA packages from the lockfile) and pytest moved to a dev group.
+- **Bugs/issues:**
+  1. **Flaw 3, wrong Langfuse host** (`src/telemetry/tracing.py`, Phase 4 draft). `trace_url` was empty in Docker and Langfuse answered 401 "Confirm that you've configured the correct host", so no traces were saved. The SDK reads the `LANGFUSE_BASE_URL` environment variable before the `host=` argument, so our `LANGFUSE_HOST` setting could be silently overridden. That hid the configuration problem when running outside Docker.
+  2. The first `/health` request got an empty reply because it was sent while the API was still starting.
+- **Fixes:**
+  1. Pass `base_url=`, which takes priority over the environment variable; add a regression test; user checked `LANGFUSE_HOST` in `.env`.
+     ```diff
+     -        host=settings.langfuse_host,
+     +        base_url=settings.langfuse_host,  # not `host=`: a LANGFUSE_BASE_URL env var would silently override it
+     ```
+  2. No code change; start with `docker compose up --build -d --wait`.
+- **Docker audit (open from Phase 7):** the container runs as uid 10001 (`appuser`), `/app` holds only `.venv` and `src`, and no `.env` file was found in the folders `appuser` can read. The final stage copies only `src` from the project.
+- **Cache-hit latency in Docker (open from Phase 6):** 60 hits: median 7.7 ms, p95 10.8 ms, max 25.6 ms. The sub-20 ms aim is met at the median and p95. The slower hits only appeared when running the server directly on Windows; the cause is still unknown.
+- **Result:** both containers healthy, `/health` returned 200, `uv run pytest -v`: 20 passed, trace link works with no export errors. Image size 2.9 GB.

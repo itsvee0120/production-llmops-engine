@@ -1,0 +1,47 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # Compose fills these in from the shell or the local .env file; `:?` stops startup if one is missing.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set it in .env}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?set it in .env}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?set it in .env}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+      SEMANTIC_CACHE_THRESHOLD: ${SEMANTIC_CACHE_THRESHOLD:-0.95}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - public
+      - private
+    restart: unless-stopped
+    # The healthcheck is defined in the Dockerfile.
+
+  redis:
+    image: redis/redis-stack-server:latest
+    environment:
+      REDIS_ARGS: --appendonly yes
+    expose:
+      - "6379" # reachable by the api service only, not published on the host
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - private
+    restart: unless-stopped
+
+networks:
+  public: # published port, plus outbound calls to Anthropic and Langfuse
+  private:
+    internal: true # no internet access
+
+volumes:
+  redis-data:

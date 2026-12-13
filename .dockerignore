@@ -1,0 +1,22 @@
+# Secrets
+**/.env
+**/.env.*
+.streamlit/secrets.toml
+
+# Git, virtual environments, caches
+.git
+.gitignore
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+
+# Not needed in the image
+.claude
+tests
+redis-data
+*.md
+Dockerfile
+docker-compose.yml
+.dockerignore

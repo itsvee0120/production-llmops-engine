@@ -9,7 +9,8 @@ from langfuse import Langfuse
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from src.telemetry.tracing import CACHE_SPAN, LLM_SPAN, ROOT_NAME, TOOL_SPAN, Tracer
+from src.config import Settings
+from src.telemetry.tracing import CACHE_SPAN, LLM_SPAN, ROOT_NAME, TOOL_SPAN, Tracer, create_langfuse
 
 MODEL = "claude-haiku-5-5"
 
@@ -26,6 +27,23 @@ def traced():
     )
     yield Tracer(langfuse), langfuse, exporter
     langfuse.shutdown()
+
+
+def test_langfuse_host_setting_wins_over_sdk_env_var(monkeypatch):
+    monkeypatch.setenv("LANGFUSE_BASE_URL", "http://localhost:3999")
+    settings = Settings.model_validate(
+        {
+            "ANTHROPIC_API_KEY": "test-anthropic-key",
+            "LANGFUSE_PUBLIC_KEY": f"test-public-{uuid.uuid4().hex}",
+            "LANGFUSE_SECRET_KEY": "test-secret",
+            "LANGFUSE_HOST": "http://localhost:3000",
+        }
+    )
+    langfuse = create_langfuse(settings)
+    try:
+        assert langfuse._base_url == "http://localhost:3000"
+    finally:
+        langfuse.shutdown()
 
 
 def test_span_context_integrity(traced):
