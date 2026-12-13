@@ -23,15 +23,22 @@ DEFAULT_TTL_SECONDS = 86_400  # 24h
 
 # Time-relative queries: the answer depends on when it is asked.
 _TIME_RELATIVE = re.compile(
-    r"\b(right now|at the moment|today|tonight|tomorrow|yesterday|"
-    r"current (time|date)|what time is it|this (morning|afternoon|evening|week))\b",
+    r"\b(now|currently|latest|at the moment|today|tonight|tomorrow|yesterday|"
+    r"current (time|date)|what time is it|what(['’]s| is) the (time|date)|"
+    r"(this|last|next) (morning|afternoon|evening|night|week|month|quarter|year))\b",
     re.IGNORECASE,
 )
 # User-specific / PII queries: the answer belongs to one person.
 _USER_SPECIFIC = (
     re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"),  # email address
     re.compile(r"\d[\d\s().-]{6,}\d"),  # phone / card / id-like digit runs
-    re.compile(r"\bmy (account|order|ticket|tickets|salary|balance|schedule|pto|calendar|manager)\b", re.IGNORECASE),
+    re.compile(r"\b(employee|user|customer|badge)\s*(id|number)?\s*[:#]?\s*\d+", re.IGNORECASE),  # short ids
+    # "my <noun>", with at most one word between ("my open ticket"). "my password" stays cacheable: how-to question.
+    re.compile(
+        r"\bmy (\w+ )?(accounts?|orders?|tickets?|salary|balance|schedule|pto|calendar|manager|"
+        r"name|email|phone|address|role|permissions|paycheck)\b",
+        re.IGNORECASE,
+    ),
 )
 
 

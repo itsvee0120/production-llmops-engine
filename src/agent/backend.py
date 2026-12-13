@@ -149,6 +149,8 @@ class AgentBackend:
                 return result
             if response.stop_reason != "tool_use":
                 result.response = _text_of(response.content)
+                if response.stop_reason != "end_turn":  # e.g. max_tokens: the answer is cut off
+                    result.cacheable = False
                 return result
 
             # Pass the assistant turn back unchanged (thinking + tool_use blocks), then all results in one user turn.

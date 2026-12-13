@@ -84,3 +84,46 @@
   4. Open: no code change. Re-measure in Docker in Phase 8.
 - **Latency investigation (Windows, live server):** 60 hits: median 24.5 ms, p95 28.8 ms, max 30.4 ms, so the median is just under the 25 ms target but the p95 is over it and the sub-20 ms aim is missed. The same backend code in a standalone script: median 9.1 ms, p95 12.2 ms. Stage timers on the live server put 20.7 of 23.6 ms in the embedding call. Redis, tracing, worker threads and torch thread count were ruled out; keeping the server window focused did not help either.
 - **Result:** `uv run pytest -v`: 7 passed. Live run: 1 miss (1600 ms, $0.0001296) then 5 paraphrase hits (similarity 0.9977); `/metrics` showed 83.33% hit rate, 7.724 s and $0.000648 saved.
+
+## Phase 7: AI audit
+- **Prompt:** "next". The audited code is the AI draft from Phases 3-6. Initial prompt: "read folder, update requirement, rules and guardrail. Once done, initialize phase 0 to 2. Stop when encounter issues or decision need my judgement"; the later phases were started with "ye" (Phase 3), "next" (4, 6) and "done" (5), working from the project plan and assignment spec.
+- **Generated:** two fixes (below) and `tests/test_audit.py` (12 test cases: bypass guards, truncated answers, concurrent async spans).
+
+| Check | Finding |
+|---|---|
+| Distance vs similarity inversion | Not present: a hit needs `distance <= 1 - threshold` |
+| Detached async spans | Not present. Test 5 only covered synchronous code, so a test with two overlapping async requests was added; every span stayed in its own trace |
+| Cache pollution: truncated answers | **Flaw 1**, fixed |
+| Cache pollution: time-relative and user-specific queries | **Flaw 2**, fixed |
+| Cache collisions (similar wording, different answer) | None in 6 pairs at the 0.95 threshold; the closest was "Can I deploy without approval?" vs "with approval?" at 0.9284 |
+| Docker root user, `.env` in image | Not applicable yet; audit in Phase 8 |
+
+- **Flaw 1: truncated answers were cached** (`src/agent/backend.py`, Phase 5 draft). Any stop reason other than `tool_use` or `refusal` counted as a finished answer, so a reply cut off at `max_tokens` would be stored and served for 24 h.
+  ```diff
+   if response.stop_reason != "tool_use":
+       result.response = _text_of(response.content)
+  +    if response.stop_reason != "end_turn":  # e.g. max_tokens: the answer is cut off
+  +        result.cacheable = False
+       return result
+  ```
+- **Flaw 2: bypass guards missed common wording** (`src/cache/semantic_cache.py`, Phase 3 draft). "What is the time?", "currently", "this month", "my name is ...", "my open ticket" and "employee 48213" were not matched, so those answers could be cached and served to other users.
+  ```diff
+  -    r"\b(right now|at the moment|today|tonight|tomorrow|yesterday|"
+  -    r"current (time|date)|what time is it|this (morning|afternoon|evening|week))\b",
+  +    r"\b(now|currently|latest|at the moment|today|tonight|tomorrow|yesterday|"
+  +    r"current (time|date)|what time is it|what(['’]s| is) the (time|date)|"
+  +    r"(this|last|next) (morning|afternoon|evening|night|week|month|quarter|year))\b",
+  ```
+  ```diff
+  -    re.compile(r"\bmy (account|order|ticket|tickets|salary|balance|schedule|pto|calendar|manager)\b", re.IGNORECASE),
+  +    re.compile(r"\b(employee|user|customer|badge)\s*(id|number)?\s*[:#]?\s*\d+", re.IGNORECASE),  # short ids
+  +    re.compile(
+  +        r"\bmy (\w+ )?(accounts?|orders?|tickets?|salary|balance|schedule|pto|calendar|manager|"
+  +        r"name|email|phone|address|role|permissions|paycheck)\b",
+  +        re.IGNORECASE,
+  +    ),
+  ```
+- **How they were found:** code review, not a live failure. The new tests were only run against the fixed code.
+- **Known limits:** the guards are patterns, so some wording still gets past them (e.g. "I'm Jane"). Full messages, including any personal data, are still sent to hosted Langfuse as trace input.
+- **Also found earlier:** the savings metric flaw, with its diff, is under Phase 6.
+- **Result:** `uv run pytest -v`: 19 passed.
