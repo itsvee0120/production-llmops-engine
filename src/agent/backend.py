@@ -37,6 +37,8 @@ class ChatResult:
     output_tokens: int = 0
     cost_usd: float = 0.0
     tokens_saved: int = 0
+    cost_saved_usd: float = 0.0  # on a hit: cost of the original model call
+    latency_saved_ms: float = 0.0  # on a hit: original call latency minus this hit's latency
     stored_in_cache: bool = False
     cacheable: bool = True  # False for tool-dependent answers, refusals and incomplete runs
     tools_used: list[str] = field(default_factory=list)
@@ -78,6 +80,7 @@ class AgentBackend:
                     cached=True,
                     similarity=lookup["similarity"],
                     tokens_saved=lookup["tokens_saved"],
+                    cost_saved_usd=lookup["cost_saved_usd"],
                 )
             else:
                 result = await self._run_agent(message)
@@ -87,11 +90,18 @@ class AgentBackend:
                 # Never cache bypassed queries or tool-dependent (live data) answers.
                 if not result.bypassed and result.cacheable and result.response:
                     result.stored_in_cache = await asyncio.to_thread(
-                        self.cache.set, message, result.response, result.input_tokens + result.output_tokens
+                        self.cache.set,
+                        message,
+                        result.response,
+                        result.input_tokens + result.output_tokens,
+                        cost_usd=result.cost_usd,
+                        latency_ms=(time.perf_counter() - start) * 1000,
                     )
 
             result.trace_id = trace_id
             result.latency_ms = round((time.perf_counter() - start) * 1000, 3)
+            if result.cached:
+                result.latency_saved_ms = round(max(lookup["original_latency_ms"] - result.latency_ms, 0.0), 3)
             root.update(
                 output=result.response,
                 metadata={
@@ -100,6 +110,8 @@ class AgentBackend:
                     "bypass_reason": result.bypass_reason,
                     "tools_used": result.tools_used,
                     "cost_usd": result.cost_usd,
+                    "cost_saved_usd": result.cost_saved_usd,
+                    "latency_saved_ms": result.latency_saved_ms,
                 },
             )
             return result

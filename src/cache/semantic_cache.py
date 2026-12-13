@@ -79,12 +79,16 @@ class SemanticCache:
         self.index_name = index_name
         self.prefix = prefix
         self.ttl = ttl
+        self._index_ready = False
 
     def ensure_index(self) -> None:
-        """Create the HNSW vector index if it does not exist yet."""
+        """Create the HNSW vector index if it does not exist yet (checked once per process)."""
+        if self._index_ready:
+            return
         index = self.client.ft(self.index_name)
         try:
             index.info()
+            self._index_ready = True
             return
         except ResponseError:
             pass  # index does not exist
@@ -104,6 +108,7 @@ class SemanticCache:
             ],
             definition=IndexDefinition(prefix=[self.prefix], index_type=IndexType.HASH),
         )
+        self._index_ready = True
 
     def get(self, query: str, force_refresh: bool = False) -> dict:
         """Look up the nearest cached query. Always returns a dict with `cached` and `similarity`."""
@@ -113,7 +118,7 @@ class SemanticCache:
 
         knn = (
             Query("*=>[KNN 1 @embedding $vec AS distance]")
-            .return_fields("query", "response", "tokens_used", "distance")
+            .return_fields("query", "response", "tokens_used", "cost_usd", "latency_ms", "distance")
             .sort_by("distance")
             .paging(0, 1)
             .dialect(2)
@@ -133,11 +138,21 @@ class SemanticCache:
                 "distance": distance,
                 "response": doc.response,
                 "tokens_saved": int(doc.tokens_used),
+                "cost_saved_usd": float(getattr(doc, "cost_usd", 0) or 0),  # cost of the original model call
+                "original_latency_ms": float(getattr(doc, "latency_ms", 0) or 0),
                 "matched_query": doc.query,
             }
         return {"cached": False, "bypassed": False, "similarity": similarity, "distance": distance}
 
-    def set(self, query: str, response_text: str, tokens_used: int, ttl: int | None = None) -> bool:
+    def set(
+        self,
+        query: str,
+        response_text: str,
+        tokens_used: int,
+        ttl: int | None = None,
+        cost_usd: float = 0.0,
+        latency_ms: float = 0.0,
+    ) -> bool:
         """Store a response with a TTL. Skips time-relative/user-specific queries; returns whether it stored.
 
         Callers must not call this for force_refresh requests or tool-dependent responses.
@@ -152,6 +167,8 @@ class SemanticCache:
                 "query": query,
                 "response": response_text,
                 "tokens_used": int(tokens_used),
+                "cost_usd": float(cost_usd),
+                "latency_ms": float(latency_ms),
                 "embedding": embed(query).tobytes(),
             },
         )

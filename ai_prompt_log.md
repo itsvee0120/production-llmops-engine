@@ -50,3 +50,37 @@
   2. User created new Langfuse API keys; `auth_check()` returned True and the re-run had no export errors.
   3. Deferred to Phase 6: warm the embedding model at API startup.
 - **Result:** smoke run: miss 1584 ms / $0.000137 (force_refresh), paraphrase hit 10.2 ms / $0 (similarity 0.9977), tool query not cached.
+
+## Phase 6: API
+- **Prompt:** "next".
+- **Generated:** `src/main.py` (`POST /api/chat`, `GET /health` with 503 when Redis is down, `GET /metrics`, startup warm-up of the embedding model, Langfuse flush on shutdown); `tests/test_health_e2e.py` (Test 6 plus a 503 test, dummy keys).
+- **Bugs/issues:**
+  1. Metrics flaw in the AI draft: savings were estimated from the average of misses seen since startup, so a live run whose hit came before any miss reported 0 latency and cost saved.
+  2. `get_trace_url` makes a blocking network call on first use, inside a request.
+  3. `ensure_index` queried Redis for index info on every chat request.
+  4. Cache-hit latency on the live server is higher than in a standalone benchmark (see below). Cause not found.
+- **Fixes:**
+  1. Each cache entry now stores the original call's cost and latency, and each hit reports its own savings. `Metrics.record` before/after:
+     ```diff
+      self.total_queries += 1
+     -if result.cached:
+     -    self.cache_hits += 1
+     -    # Saving = average cost/latency of a real model call minus what the hit cost.
+     -    if self.miss_count:
+     -        avg_latency = self.miss_latency_ms_total / self.miss_count
+     -        self.latency_saved_ms += max(avg_latency - result.latency_ms, 0.0)
+     -        self.cost_saved_usd += self.miss_cost_usd_total / self.miss_count
+     -else:
+     -    self.miss_count += 1
+     -    self.miss_latency_ms_total += result.latency_ms
+     -    self.miss_cost_usd_total += result.cost_usd
+     +self.cache_hits += int(result.cached)
+     +self.total_cost_usd += result.cost_usd
+     +self.latency_saved_ms += result.latency_saved_ms
+     +self.cost_saved_usd += result.cost_saved_usd
+     ```
+  2. The trace URL prefix is resolved once, in the background, at startup.
+  3. The index check runs once per process.
+  4. Open: no code change. Re-measure in Docker in Phase 8.
+- **Latency investigation (Windows, live server):** 60 hits: median 24.5 ms, p95 28.8 ms, max 30.4 ms, so the median is just under the 25 ms target but the p95 is over it and the sub-20 ms aim is missed. The same backend code in a standalone script: median 9.1 ms, p95 12.2 ms. Stage timers on the live server put 20.7 of 23.6 ms in the embedding call. Redis, tracing, worker threads and torch thread count were ruled out; keeping the server window focused did not help either.
+- **Result:** `uv run pytest -v`: 7 passed. Live run: 1 miss (1600 ms, $0.0001296) then 5 paraphrase hits (similarity 0.9977); `/metrics` showed 83.33% hit rate, 7.724 s and $0.000648 saved.
