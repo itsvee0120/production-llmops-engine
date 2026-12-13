@@ -30,3 +30,10 @@
   2. User decision: keep threshold 0.95 (no false positives) and use a closer rewording in Test 2 ("How can I reset my password?"); README will state the limitation.
   3. Set `asyncio_default_fixture_loop_scope = "function"` in `pyproject.toml`.
 - **Result:** `uv run pytest tests/test_semantic_cache.py -v`: 4 passed.
+
+## Phase 4: Tracing
+- **Prompt:** "next".
+- **Generated:** `src/telemetry/tracing.py` (Langfuse v5 OTel-based `Tracer`: root `chat-request` trace with session id via `propagate_attributes`, child spans "Semantic Cache Lookup", "LLM Generation" (model, usage, USD cost), "Tool Execution"; latency_ms and ERROR level on each span; Haiku 5.5 pricing $0.10/$0.50 per MTok from official docs); `tests/test_tracing.py` (Test 5, in-memory OTel exporter, no network).
+- **Bugs/issues:** none found in tests. Noted: the installed Langfuse SDK reads `LANGFUSE_BASE_URL`, not `LANGFUSE_HOST`; harmless because `host=` is passed explicitly from settings.
+- **Fixes:** none.
+- **Result:** `uv run pytest -v`: 5 passed.
