@@ -10,6 +10,7 @@ request context (asyncio tasks and anyio/Starlette threadpools copy the context)
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from langfuse import Langfuse, propagate_attributes
@@ -46,9 +47,22 @@ def create_langfuse(settings: Settings) -> Langfuse:
     )
 
 
+# Span timings of the current request, for the UI waterfall: (request start, steps). One value per async context.
+_waterfall: ContextVar[tuple[float, list[dict]] | None] = ContextVar("waterfall", default=None)
+
+
+def _add_step(name: str, start: float, duration_ms: float) -> None:
+    current = _waterfall.get()
+    if current is not None:
+        request_start, steps = current
+        steps.append(
+            {"name": name, "start_ms": round((start - request_start) * 1000, 3), "duration_ms": round(duration_ms, 3)}
+        )
+
+
 @contextmanager
-def _timed(span: Any) -> Iterator[Any]:
-    """Record latency_ms on the span and mark it as ERROR if the body raises."""
+def _timed(span: Any, step_name: str | None = None) -> Iterator[Any]:
+    """Record latency_ms on the span (and in the waterfall) and mark it as ERROR if the body raises."""
     start = time.perf_counter()
     try:
         yield span
@@ -56,7 +70,10 @@ def _timed(span: Any) -> Iterator[Any]:
         span.update(level="ERROR", status_message=str(exc))
         raise
     finally:
-        span.update(metadata={"latency_ms": round((time.perf_counter() - start) * 1000, 3)})
+        duration_ms = (time.perf_counter() - start) * 1000
+        span.update(metadata={"latency_ms": round(duration_ms, 3)})
+        if step_name:
+            _add_step(step_name, start, duration_ms)
 
 
 class Tracer:
@@ -70,8 +87,23 @@ class Tracer:
             as_type="span", name=ROOT_NAME, input={"message": message}
         ) as root:
             with propagate_attributes(session_id=session_id, trace_name=ROOT_NAME):
-                with _timed(root):
-                    yield root
+                token = _waterfall.set((time.perf_counter(), []))
+                try:
+                    with _timed(root):
+                        yield root
+                finally:
+                    _waterfall.reset(token)
+
+    @staticmethod
+    def add_step(name: str, start: float, duration_ms: float) -> None:
+        """Add a waterfall step that has no span of its own. `start` is a time.perf_counter() value."""
+        _add_step(name, start, duration_ms)
+
+    @staticmethod
+    def waterfall() -> list[dict]:
+        """Finished steps of the current request, in start order (the longer, enclosing step first on a tie)."""
+        current = _waterfall.get()
+        return sorted(current[1], key=lambda step: (step["start_ms"], -step["duration_ms"])) if current else []
 
     @contextmanager
     def cache_lookup(self, query: str) -> Iterator[Any]:
@@ -79,7 +111,7 @@ class Tracer:
         with self.langfuse.start_as_current_observation(
             as_type="span", name=CACHE_SPAN, input={"query": query}
         ) as span:
-            with _timed(span):
+            with _timed(span, CACHE_SPAN):
                 yield span
 
     @contextmanager
@@ -88,7 +120,7 @@ class Tracer:
         with self.langfuse.start_as_current_observation(
             as_type="generation", name=LLM_SPAN, model=model, input=messages
         ) as span:
-            with _timed(span):
+            with _timed(span, LLM_SPAN):
                 yield span
 
     @contextmanager
@@ -100,7 +132,7 @@ class Tracer:
             input={"tool": tool_name, "arguments": arguments},
             metadata={"tool_name": tool_name},
         ) as span:
-            with _timed(span):
+            with _timed(span, TOOL_SPAN):
                 yield span
 
     @staticmethod

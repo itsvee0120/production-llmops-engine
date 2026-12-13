@@ -114,4 +114,7 @@ async def test_concurrent_async_spans_stay_in_their_trace(traced):
         children = [s for s in spans if format(s.context.trace_id, "032x") == trace_id and s is not root]
         assert sorted(s.name for s in children) == sorted([CACHE_SPAN, LLM_SPAN, TOOL_SPAN, LLM_SPAN])
         assert all(s.parent.span_id == root.context.span_id for s in children)
+    for result in results:  # the UI waterfall must not mix steps of concurrent requests
+        assert [step["name"] for step in result.spans] == [CACHE_SPAN, LLM_SPAN, TOOL_SPAN, LLM_SPAN]
+        assert all(step["duration_ms"] >= 0 for step in result.spans)
     assert cache.stored == []  # tool-dependent answers are never cached

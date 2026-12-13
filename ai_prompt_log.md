@@ -144,3 +144,17 @@
 - **Docker audit (open from Phase 7):** the container runs as uid 10001 (`appuser`), `/app` holds only `.venv` and `src`, and no `.env` file was found in the folders `appuser` can read. The final stage copies only `src` from the project.
 - **Cache-hit latency in Docker (open from Phase 6):** 60 hits: median 7.7 ms, p95 10.8 ms, max 25.6 ms. The sub-20 ms aim is met at the median and p95. The slower hits only appeared when running the server directly on Windows; the cause is still unknown.
 - **Result:** both containers healthy, `/health` returned 200, `uv run pytest -v`: 20 passed, trace link works with no export errors. Image size 2.9 GB.
+
+## Phase 9: UI
+- **Prompt:** "next".
+- **Generated:** `src/app.py` (Streamlit cockpit: chat with "Force Cache Bypass" checkbox, HIT/MISS badges with latency and cost, four counters from `/metrics`, trace panel with span waterfall and Langfuse link); `ui` service in `docker-compose.yml` (same Dockerfile, talks to the API over HTTP, gets no secrets). `/api/chat` now also returns `spans` (name, start, duration) for the waterfall; the concurrency test checks that steps of parallel requests do not mix.
+- **Bugs/issues:** none found, but the page itself was not checked (see Result).
+- **Fixes:** none.
+- **Result:** `api`, `redis` and `ui` containers healthy. Not verified: how the page renders, the badges and waterfall in a browser, and span nesting in the Langfuse dashboard.
+
+## Phase 10: QA run
+- **Prompt:** "next" (same message as the end of Phase 9).
+- **Generated:** nothing new.
+- **Bugs/issues:** none found.
+- **Fixes:** none.
+- **Result:** `uv run pytest -v`: 20 passed in 30.83 s, no skips. Covers the assignment's Tests 1-6. Test 2 uses a closer paraphrase than the assignment's example (see Phase 3).

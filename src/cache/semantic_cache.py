@@ -5,6 +5,7 @@ similarity = 1 - distance, so a hit needs distance <= 1 - threshold (0.05 for 0.
 """
 
 import re
+import time
 import uuid
 from functools import lru_cache
 
@@ -130,9 +131,12 @@ class SemanticCache:
             .paging(0, 1)
             .dialect(2)
         )
-        result = self.client.ft(self.index_name).search(knn, query_params={"vec": embed(query).tobytes()})
+        start = time.perf_counter()
+        vector = embed(query)
+        embedding_ms = (time.perf_counter() - start) * 1000
+        result = self.client.ft(self.index_name).search(knn, query_params={"vec": vector.tobytes()})
         if not result.docs:
-            return {"cached": False, "bypassed": False, "similarity": None}
+            return {"cached": False, "bypassed": False, "similarity": None, "embedding_ms": embedding_ms}
 
         doc = result.docs[0]
         distance = float(doc.distance)
@@ -148,8 +152,15 @@ class SemanticCache:
                 "cost_saved_usd": float(getattr(doc, "cost_usd", 0) or 0),  # cost of the original model call
                 "original_latency_ms": float(getattr(doc, "latency_ms", 0) or 0),
                 "matched_query": doc.query,
+                "embedding_ms": embedding_ms,
             }
-        return {"cached": False, "bypassed": False, "similarity": similarity, "distance": distance}
+        return {
+            "cached": False,
+            "bypassed": False,
+            "similarity": similarity,
+            "distance": distance,
+            "embedding_ms": embedding_ms,
+        }
 
     def set(
         self,

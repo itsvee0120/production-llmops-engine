@@ -42,6 +42,7 @@ class ChatResponse(BaseModel):
     latency_ms: float
     trace_id: str | None
     trace_url: str | None
+    spans: list[dict]
 
 
 class Metrics:
@@ -157,6 +158,7 @@ async def chat(body: ChatRequest, request: Request) -> ChatResponse:
         latency_ms=result.latency_ms,
         trace_id=result.trace_id,
         trace_url=_trace_url(state.trace_url_prefix, result.trace_id),
+        spans=result.spans,
     )
 
 

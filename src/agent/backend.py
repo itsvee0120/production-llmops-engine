@@ -44,6 +44,7 @@ class ChatResult:
     tools_used: list[str] = field(default_factory=list)
     latency_ms: float = 0.0
     trace_id: str | None = None
+    spans: list[dict] = field(default_factory=list)  # waterfall steps: name, start_ms, duration_ms
 
 
 def _text_of(content) -> str:
@@ -64,7 +65,10 @@ class AgentBackend:
 
             with self.tracer.cache_lookup(message) as span:
                 # Blocking Redis/embedding call off the event loop; asyncio.to_thread copies the trace context.
+                lookup_start = time.perf_counter()
                 lookup = await asyncio.to_thread(self.cache.get, message, force_refresh)
+                if "embedding_ms" in lookup:  # embedding is the first part of the lookup
+                    self.tracer.add_step("Embedding Generation", lookup_start, lookup["embedding_ms"])
                 span.update(
                     output={"cached": lookup["cached"]},
                     metadata={
@@ -102,6 +106,7 @@ class AgentBackend:
             result.latency_ms = round((time.perf_counter() - start) * 1000, 3)
             if result.cached:
                 result.latency_saved_ms = round(max(lookup["original_latency_ms"] - result.latency_ms, 0.0), 3)
+            result.spans = self.tracer.waterfall()
             root.update(
                 output=result.response,
                 metadata={
