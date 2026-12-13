@@ -37,3 +37,16 @@
 - **Bugs/issues:** none found in tests. Noted: the installed Langfuse SDK reads `LANGFUSE_BASE_URL`, not `LANGFUSE_HOST`; harmless because `host=` is passed explicitly from settings.
 - **Fixes:** none.
 - **Result:** `uv run pytest -v`: 5 passed.
+
+## Phase 5: Agent
+- **Prompt:** "done" + user decisions: live-data mock tools only (policies in system prompt so how-to answers stay cacheable), async backend.
+- **Generated:** `src/agent/tools.py` (strict-schema mock tools: `get_service_status`, `get_oncall`, `lookup_ticket`); `src/agent/backend.py` (`AgentBackend.chat`: traced cache lookup via `asyncio.to_thread`, manual Claude tool loop on `claude-haiku-5-5` with effort `low`, one generation span per call and one tool span per tool, caches only non-bypassed, tool-free, non-refused answers).
+- **Bugs/issues:**
+  1. First draft marked non-cacheable answers by appending fake names ("refusal", "max_rounds") to `tools_used`, polluting trace metadata (caught in review before running).
+  2. Smoke test: Langfuse export failed with 401 Unauthorized (wrong Langfuse credentials in `.env`).
+  3. First request ~10-11 s: embedding model loads lazily on first use.
+- **Fixes:**
+  1. Added an explicit `cacheable` flag to `ChatResult`.
+  2. User created new Langfuse API keys; `auth_check()` returned True and the re-run had no export errors.
+  3. Deferred to Phase 6: warm the embedding model at API startup.
+- **Result:** smoke run: miss 1584 ms / $0.000137 (force_refresh), paraphrase hit 10.2 ms / $0 (similarity 0.9977), tool query not cached.
